@@ -171,10 +171,14 @@ function buildDayRowsBase(employee: Employee, records: RecordItem[], month: stri
     const suppressAbono = shouldSuppressAbono(employee.employeeNumber, date);
     const hidePunches = shouldHidePunchesForDay(employee.employeeNumber, date);
     const rawDayPunches = hidePunches ? [] : records.filter((record) => record.user.id === employee.id && dayKey(record.timestamp) === date);
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+    const daySchedule = resolveDaySchedule(employee.scheduleByDay, employee.workDays, employee.scheduleStart, employee.scheduleEnd, weekday, employee.employeeNumber);
+    const scheduled = Boolean(daySchedule) && isScheduledDay(workDays, weekdayCodes[weekday]);
+    // Atestado de dia inteiro em dia fora da escala não abona nada: não esconde as batidas (mesma regra do PDF).
     const dayCertificates = suppressAbono
       ? []
       : certificates
-          .filter((item) => item.userId === employee.id)
+          .filter((item) => item.userId === employee.id && (scheduled || Boolean(item.startTime && item.endTime)))
       .map((item) => ({
         userId: item.userId, type: item.type, startDate: item.startDate, endDate: item.endDate,
         startTime: item.startTime, endTime: item.endTime, status: item.status, origin: item.origin ?? null,
@@ -187,9 +191,6 @@ function buildDayRowsBase(employee: Employee, records: RecordItem[], month: stri
       ).map((p) => p.id),
     );
     const dayPunches = rawDayPunches.filter((p) => allowedIds.has(p.id));
-    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
-    const daySchedule = resolveDaySchedule(employee.scheduleByDay, employee.workDays, employee.scheduleStart, employee.scheduleEnd, weekday, employee.employeeNumber);
-    const scheduled = Boolean(daySchedule) && isScheduledDay(workDays, weekdayCodes[weekday]);
     const extraDay = !scheduled && !suppressAbono && certificates.some((item) => item.userId === employee.id && item.type === 'DIA_EXTRA' && ['APROVADO', 'ATIVO'].includes(item.status) && item.startDate.slice(0, 10) <= date && item.endDate.slice(0, 10) >= date);
     // Duplicada desconsiderada (leitura do sistema): aparece riscada, fora do cálculo.
     const worked = calculateWorked(dayPunches.filter((p) => p.type !== 'DESCONSIDERADA'));

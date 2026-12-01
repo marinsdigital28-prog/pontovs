@@ -169,7 +169,11 @@ export function buildTimesheetRows({
     const disregarded = rawAll.filter((p) => p.type === 'DESCONSIDERADA').map((p) => clockOf(p.timestamp));
     const raw = rawAll.filter((p) => p.type !== 'DESCONSIDERADA');
     // Atestado da tela Lançar atestado (origin TELA_RAPIDA) não esconde batidas (ver punchConflictsWithCertificate).
-    const conflictCerts = suppress ? [] : certificates.map((c) => ({
+    // Atestado de dia inteiro (sem horário) em dia FORA da escala não abona nada (previsto vazio): esconder as batidas
+    // só apagava as horas trabalhadas (ex.: troca de dia lançada como atestado "Outro"). Nesse caso as batidas valem.
+    const daySchedule = resolveDaySchedule(employee.scheduleByDay, employee.workDays, employee.scheduleStart, employee.scheduleEnd, weekday, employee.employeeNumber);
+    const scheduled = Boolean(daySchedule) && isScheduledDay(workDays, codes[weekday]);
+    const conflictCerts = suppress ? [] : certificates.filter((c) => scheduled || Boolean(c.startTime && c.endTime)).map((c) => ({
       userId: '', type: c.type, startDate: c.startDate, endDate: c.endDate, startTime: c.startTime, endTime: c.endTime, status: c.status, origin: c.origin ?? null,
     }));
     const kept = new Set(filterPunchesOutsideCertificates(
@@ -178,9 +182,7 @@ export function buildTimesheetRows({
     ).map((p) => p.id));
     const dayPunches = raw.filter((_, i) => kept.has(String(i))).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
-    const daySchedule = resolveDaySchedule(employee.scheduleByDay, employee.workDays, employee.scheduleStart, employee.scheduleEnd, weekday, employee.employeeNumber);
     const extraDay = !suppress && certificates.some((c) => c.type === 'DIA_EXTRA' && ['APROVADO', 'ATIVO'].includes(c.status) && certKey(c.startDate) <= date && certKey(c.endDate) >= date);
-    const scheduled = Boolean(daySchedule) && isScheduledDay(workDays, codes[weekday]);
     const dayStart = daySchedule ? minutesFromClock(daySchedule.start) : minutesFromClock(employee.scheduleStart);
     const dayEnd = daySchedule ? minutesFromClock(daySchedule.end) : minutesFromClock(employee.scheduleEnd);
     const span = dayStart !== null && dayEnd !== null ? Math.max(0, dayEnd - dayStart) : null;
