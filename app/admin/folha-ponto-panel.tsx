@@ -216,7 +216,8 @@ function buildDayRowsBase(employee: Employee, records: RecordItem[], month: stri
     const configuredWorkday = scheduled && expected !== null;
     const certificate = suppressAbono
       ? undefined
-      : certificates.find((item) => item.userId === employee.id && item.type !== 'DIA_EXTRA' && item.startDate.slice(0, 10) <= date && item.endDate.slice(0, 10) >= date);
+      // Só atestado ativo (cancelado não abona nem tapa o ativo do mesmo dia) — mesma regra do PDF.
+      : certificates.find((item) => item.userId === employee.id && item.type !== 'DIA_EXTRA' && ['APROVADO', 'ATIVO'].includes(item.status) && item.startDate.slice(0, 10) <= date && item.endDate.slice(0, 10) >= date);
     const quickCert = certificate?.origin === 'TELA_RAPIDA' || certificate?.origin === 'EVENTO_EXTERNO';
     const certHasTimes = Boolean(quickCert && certificate && ['APROVADO', 'ATIVO'].includes(certificate.status) && certificate.startTime && certificate.endTime);
     const approvedRequest = requests.find((item) => item.employeeId === employee.id && item.status === 'APROVADO' && Boolean((item as any).launchedAt) && ((item.type === 'AUSENCIA' && !certHasTimes && item.startDate.slice(0, 10) <= date && item.endDate.slice(0, 10) >= date) || (item.type === 'TROCA_DIA' && (item.startDate.slice(0, 10) === date || item.endDate.slice(0, 10) === date))));
