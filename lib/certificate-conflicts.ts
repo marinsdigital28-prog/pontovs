@@ -61,7 +61,8 @@ export function punchConflictsWithCertificate(
 ): boolean {
   if (!isActiveCertificateStatus(certificate.status)) return false;
   if (certificate.type === 'DIA_EXTRA') return false; // dia extra não é ausência: as batidas valem
-  if (certificate.origin === 'TELA_RAPIDA') return false; // tela Lançar atestado: batidas valem, nunca são escondidas/rejeitadas
+  if (certificate.origin === 'TELA_RAPIDA') return false;
+  if (certificate.origin === 'EVENTO_EXTERNO') return false; // evento externo do gestor: as batidas valem // tela Lançar atestado: batidas valem, nunca são escondidas/rejeitadas
   if (certificate.userId && punch.userId && certificate.userId !== punch.userId) return false;
 
   const punchDate = toDateKey(punch.timestamp);

@@ -194,7 +194,8 @@ export function buildTimesheetRows({
     const cert = suppress ? undefined : certificates.find((c) =>
       c.type !== 'DIA_EXTRA' && ['APROVADO', 'ATIVO'].includes(c.status) && certKey(c.startDate) <= date && certKey(c.endDate) >= date);
     // Regra nova SÓ para atestado da tela Lançar atestado: abona só os minutos sem batida; os legados seguem iguais.
-    const quickCert = cert?.origin === 'TELA_RAPIDA';
+    // TELA_RAPIDA (Lançar atestado) e EVENTO_EXTERNO (evento/trabalho externo do gestor): batidas valem, abona só o sem batida.
+    const quickCert = cert?.origin === 'TELA_RAPIDA' || cert?.origin === 'EVENTO_EXTERNO';
     const workedSpans = quickCert ? workedPairs(dayPunches).map(([a, b]) => [dayMinuteOf(a, date), dayMinuteOf(b, date)] as [number, number]) : [];
     const certMinutes = cert ? certificateDayMinutes(cert, date, dayStart, dayEnd, fullDay, expectedRaw, workedSpans) : 0;
     // Atestado da tela com horário prevalece sobre a ausência pedida pelo app (pedido vinculado; não abona em dobro).
@@ -229,7 +230,9 @@ export function buildTimesheetRows({
     const worked = workedMinutes(dayPunches);
     const requestMinutes = request ? requestCreditMinutes(request, expectedRaw, worked, dayStart, dayEnd) : 0;
     const requestPartial = request ? isPartialRequest(request) : false;
-    const justified = suppress ? 0 : Math.max(certMinutes, requestMinutes, abonoMinutes);
+    // Evento externo justificado pelo gestor: abona só o que falta para fechar o previsto do dia.
+    const certCredit = cert?.origin === 'EVENTO_EXTERNO' && expectedRaw !== null ? Math.min(certMinutes, Math.max(0, expectedRaw - Math.max(0, worked ?? 0))) : certMinutes;
+    const justified = suppress ? 0 : Math.max(certCredit, requestMinutes, abonoMinutes);
     const credited = worked === null ? (justified > 0 ? justified : (expectedRaw !== null ? 0 : null)) : worked + justified;
     const expected = expectedRaw;
     const balance = credited === null || expected === null ? null : credited - expected;
@@ -242,9 +245,9 @@ export function buildTimesheetRows({
     else if (!scheduled && !dayPunches.length) { situation = 'Folga'; tone = 'folga'; }
     else if (abono && abonoMinutes > 0 && justified === abonoMinutes && isHolidayAbono(abono)) {
       situation = `Feriado · ${holidayName(abono)}${plus}`; tone = 'feriado'; fullDayAbono = !dayPunches.length;
-    } else if (cert && certMinutes > 0 && justified === certMinutes) {
-      const label = CERTIFICATE_LABELS[cert.type || ''] || 'Atestado';
-      const range = cert.startTime && cert.endTime ? `${cert.startTime.slice(0, 5)}–${cert.endTime.slice(0, 5)}` : (certMinutes >= (expected || 0) ? 'dia' : formatClock(certMinutes));
+    } else if (cert && certCredit > 0 && justified === certCredit) {
+      const label = cert.origin === 'EVENTO_EXTERNO' ? 'Evento externo' : (CERTIFICATE_LABELS[cert.type || ''] || 'Atestado');
+      const range = cert.startTime && cert.endTime ? `${cert.startTime.slice(0, 5)}–${cert.endTime.slice(0, 5)}` : (certCredit >= (expected || 0) ? 'dia' : formatClock(certCredit));
       situation = range === 'dia' ? `${label} · dia${plus}` : `${label} ${range}${plus}`; tone = 'abono'; fullDayAbono = !dayPunches.length;
     } else if (request?.type === 'AUSENCIA' && requestMinutes > 0) {
       situation = `${request.reason || 'Ausência aprovada'} · ${requestPartial ? 'parcial' : 'dia'}${plus}`; tone = 'abono'; fullDayAbono = !dayPunches.length;

@@ -55,3 +55,21 @@ describe('troca de dia lançada pelo gestor (pedido TROCA_DIA aprovado e lançad
     expect(b).toEqual(a);
   });
 });
+
+describe('evento externo lançado pelo gestor (TRABALHO_EXTERNO_HORAS, origem EVENTO_EXTERNO)', () => {
+  // Cássio 26/11 (quinta da escala 07:30–16:30): entrada 06:33, saída 12:48; evento externo 12:48–16:30.
+  const emp = { ...employee, workDays: 'SEG,TER,QUA,QUI,SEX', scheduleStart: '07:30', scheduleEnd: '16:30' };
+  const ps = [{ type: 'ENTRADA', timestamp: at('06:33'), origin: 'WEB' }, { type: 'SAIDA', timestamp: at('12:48'), origin: 'ADJUSTED' }] as any;
+  const ev = { type: 'TRABALHO_EXTERNO_HORAS', startDate: new Date('2026-11-26T12:00:00Z'), endDate: new Date('2026-11-26T12:00:00Z'), startTime: '12:48', endTime: '16:30', hoursPerDayMinutes: null, status: 'ATIVO', origin: 'EVENTO_EXTERNO' } as any;
+  it('mantém as batidas e abona só o que falta do previsto', () => {
+    const r = buildTimesheetRows({ employee: emp, punches: ps, certificates: [ev], requests: [], month: '2026-11', today: '2026-12-01' }).rows.find((x) => x.date === '2026-11-26')!;
+    expect(r.entrada?.time).toBe('06:33'); expect(r.saida?.time).toBe('12:48');
+    expect(r.worked).toBe(6 * 60 + 15); expect(r.justified).toBe(105); expect(r.balance).toBe(0);
+    expect(r.situation).toContain('Evento externo');
+  });
+  it('dia já completo: evento externo não gera hora a mais', () => {
+    const full = [...ps.slice(0, 1), { type: 'SAIDA', timestamp: at('16:40'), origin: 'WEB' }] as any;
+    const r = buildTimesheetRows({ employee: emp, punches: full, certificates: [{ ...ev, startTime: '16:00', endTime: '17:00' }], requests: [], month: '2026-11', today: '2026-12-01' }).rows.find((x) => x.date === '2026-11-26')!;
+    expect(r.justified).toBe(0); expect(r.worked).toBe(10 * 60 + 7);
+  });
+});

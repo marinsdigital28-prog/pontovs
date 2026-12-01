@@ -217,10 +217,12 @@ function buildDayRowsBase(employee: Employee, records: RecordItem[], month: stri
     const certificate = suppressAbono
       ? undefined
       : certificates.find((item) => item.userId === employee.id && item.type !== 'DIA_EXTRA' && item.startDate.slice(0, 10) <= date && item.endDate.slice(0, 10) >= date);
-    const quickCert = certificate?.origin === 'TELA_RAPIDA';
+    const quickCert = certificate?.origin === 'TELA_RAPIDA' || certificate?.origin === 'EVENTO_EXTERNO';
     const certHasTimes = Boolean(quickCert && certificate && ['APROVADO', 'ATIVO'].includes(certificate.status) && certificate.startTime && certificate.endTime);
     const approvedRequest = requests.find((item) => item.employeeId === employee.id && item.status === 'APROVADO' && Boolean((item as any).launchedAt) && ((item.type === 'AUSENCIA' && !certHasTimes && item.startDate.slice(0, 10) <= date && item.endDate.slice(0, 10) >= date) || (item.type === 'TROCA_DIA' && (item.startDate.slice(0, 10) === date || item.endDate.slice(0, 10) === date))));
-    const justifiedByCertificate = !suppressAbono && certificate && dayStart !== null && dayEnd !== null ? certificateMinutesForDay(certificate, date, dayStart, dayEnd, daySchedule?.mode === 'FULL', expected, quickCert ? workedSpans(dayPunches.filter((p) => p.type !== 'DESCONSIDERADA'), date) : []) : 0;
+    const certRaw = !suppressAbono && certificate && dayStart !== null && dayEnd !== null ? certificateMinutesForDay(certificate, date, dayStart, dayEnd, daySchedule?.mode === 'FULL', expected, quickCert ? workedSpans(dayPunches.filter((p) => p.type !== 'DESCONSIDERADA'), date) : []) : 0;
+    // Evento externo do gestor: abona só o que falta para o previsto (mesma regra do PDF).
+    const justifiedByCertificate = certificate?.origin === 'EVENTO_EXTERNO' && expected !== null ? Math.min(certRaw, Math.max(0, expected - Math.max(0, worked ?? 0))) : certRaw;
     const justifiedByRequest = suppressAbono ? 0 : (approvedRequest ? requestCreditMinutes(approvedRequest, expected, worked, dayStart, dayEnd) : 0);
     const opsAbono = getOperationalAbono(employee.employeeNumber, date);
     const justifiedByOps = opsAbono && scheduled ? operationalJustifiedMinutes(opsAbono, daySchedule?.start || employee.scheduleStart, daySchedule?.end || employee.scheduleEnd, expected) : 0;
@@ -250,7 +252,7 @@ function buildDayRowsBase(employee: Employee, records: RecordItem[], month: stri
     let registeredEventLabel = "";
     let registeredEventTime = "";
     if (certificate && ["APROVADO", "ATIVO"].includes(certificate.status) && justifiedByCertificate > 0) {
-      registeredEventLabel = certificateTypeLabels[certificate.type || ""] || "Atestado";
+      registeredEventLabel = certificate.origin === "EVENTO_EXTERNO" ? "Evento externo" : (certificateTypeLabels[certificate.type || ""] || "Atestado");
       if (certificate.startTime && certificate.endTime) {
         registeredEventTime = `${certificate.startTime.slice(0, 5)}–${certificate.endTime.slice(0, 5)}`;
       } else if (certificate.hoursPerDayMinutes != null) {
