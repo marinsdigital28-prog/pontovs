@@ -12,6 +12,7 @@ import { label as typeLabel, roundLunchTime } from './day-guards';
 import { insertAdjustedPunch } from './auto-close-server';
 import { dateKeyOf, hmOf } from './auto-close';
 import { isOriginal } from './punch-warnings';
+import { undoQuickLaunch } from './atestado-rapido-server';
 
 export const MEDICAL_TYPES = new Set(['DIA_INTEGRAL', 'PERIODO_DIAS', 'HORAS', 'PERIODO_HORAS', 'CONSULTA_MEDICA', 'SAIDA_MEDICA', 'PERICIA_JUDICIAL', 'DECLARACAO_COMPARECIMENTO']);
 const HOURLY = new Set(['HORAS', 'PERIODO_HORAS', 'TRABALHO_EXTERNO_HORAS']);
@@ -159,10 +160,11 @@ export async function confirmAction(id: string, actorId: string, doc?: { name: s
       await appendAuditEvent({ action: 'CERTIFICATE_CREATED', actorId, resource: 'MedicalCertificate', resourceId: cert.id, metadata: { type: p.type, userId: p.userId, startDate: p.startDate, endDate: p.endDate, via: 'pontinho', hasDocument: Boolean(doc?.data) } });
       result = { certificateId: cert.id };
     } else if (a.kind === 'CANCEL_CERTIFICATE') {
-      const c = await prisma.medicalCertificate.findUnique({ where: { id: p.certificateId }, select: { id: true, status: true } });
+      const c = await prisma.medicalCertificate.findUnique({ where: { id: p.certificateId }, select: { id: true, status: true, origin: true } });
       if (!c || c.status === 'CANCELADO') throw new Error('Lançamento já cancelado.');
       await prisma.medicalCertificate.update({ where: { id: c.id }, data: { status: 'CANCELADO', canceledAt: new Date(), canceledById: actorId, cancelReason: `${p.reason} (Pontinho)` } });
       await appendAuditEvent({ action: 'CERTIFICATE_CANCELED', actorId, resource: 'MedicalCertificate', resourceId: c.id, metadata: { reason: p.reason, via: 'pontinho' } });
+      if (c.origin === 'TELA_RAPIDA') await undoQuickLaunch(c.id, actorId, `${p.reason} (Pontinho)`);
       result = { certificateId: c.id };
     } else if (a.kind === 'LAUNCH_REQUEST') {
       const r = await prisma.employeeRequest.findUnique({ where: { id: p.requestId } });

@@ -136,3 +136,43 @@ export async function applyQuick(input: QuickInput & { observation?: string | nu
   });
   return { ...created, auditId: event.id, before: p.before, after: p.after };
 }
+
+/**
+ * Cancelar um atestado lançado pela tela rápida desfaz o que o lançamento criou:
+ * - reinterpretações feitas por ele voltam ao tipo original (só se ainda forem as dele; correção posterior do gestor fica);
+ * - marcações do gestor (*) criadas por ele são desconsideradas (status REJECTED, com auditoria).
+ * Nenhuma batida original é alterada. Idempotente.
+ */
+export async function undoQuickLaunch(certificateId: string, actorId: string, note: string) {
+  const out = { relabelsReverted: [] as string[], punchesRejected: [] as string[], lessonsRemoved: 0 };
+  const event = await prisma.securityAuditEvent.findFirst({ where: { action: 'ATESTADO_RAPIDO_LANCADO', resourceId: certificateId }, orderBy: { createdAt: 'desc' }, select: { metadataJson: true } });
+  if (!event?.metadataJson) return out;
+  let meta: { punches?: string[]; relabeled?: string[] } = {};
+  try { meta = JSON.parse(event.metadataJson); } catch { return out; }
+  const reason = `Atestado da tela rápida cancelado: desfaz o lançamento · ${note}`;
+  for (const punchId of meta.relabeled || []) {
+    const [punch, interp] = await Promise.all([
+      prisma.punch.findUnique({ where: { id: punchId }, select: { id: true, type: true } }),
+      prisma.punchInterpretation.findUnique({ where: { punchId }, select: { reason: true, source: true } }),
+    ]);
+    if (!punch || !interp || interp.source !== 'GESTOR' || !String(interp.reason || '').startsWith('Lançar atestado:')) continue;
+    const r = await setInterpretation({ punchId, type: punch.type, source: 'GESTOR', actorId, reason });
+    if (r.changed) out.relabelsReverted.push(punchId);
+    const del = await prisma.habitLesson.deleteMany({ where: { punchId, kind: 'RELABEL', source: 'GESTOR' } });
+    out.lessonsRemoved += del.count;
+  }
+  for (const punchId of meta.punches || []) {
+    const p = await prisma.punch.findUnique({ where: { id: punchId }, select: { id: true, status: true, origin: true } });
+    if (!p || p.status !== 'VALID' || p.origin !== 'ADJUSTED') continue;
+    await prisma.$transaction([
+      prisma.punch.update({ where: { id: punchId }, data: { status: 'REJECTED' } }),
+      prisma.punchAudit.create({ data: { id: crypto.randomUUID(), punchId, changedById: actorId, field: 'status', oldValue: 'VALID', newValue: 'REJECTED', reason } }),
+    ]);
+    await prisma.habitLesson.deleteMany({ where: { punchId, kind: 'FILL', source: 'GESTOR' } });
+    out.punchesRejected.push(punchId);
+  }
+  if (out.relabelsReverted.length || out.punchesRejected.length) {
+    await appendAuditEvent({ action: 'ATESTADO_RAPIDO_DESFEITO', actorId, resource: 'MedicalCertificate', resourceId: certificateId, metadata: { note, ...out } });
+  }
+  return out;
+}

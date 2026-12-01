@@ -5,6 +5,7 @@ import { authOptions } from '../../../../lib/auth';
 import prisma from '../../../../lib/prisma';
 import { appendAuditEvent } from '../../../../lib/security-controls';
 import { findConflictingPunches } from '../../../../lib/certificate-conflicts';
+import { undoQuickLaunch } from '../../../../lib/atestado-rapido-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -98,7 +99,7 @@ export async function POST(request: Request) {
 
   const candidates = await prisma.medicalCertificate.findMany({
     where: { userId: input.userId, status: { not: 'CANCELADO' }, startDate: { lte: endDate }, endDate: { gte: startDate } },
-    select: { id: true, type: true, startDate: true, endDate: true, startTime: true, endTime: true },
+    select: { id: true, type: true, startDate: true, endDate: true, startTime: true, endTime: true, origin: true },
   });
   const startMinutes = minutesBetween(input.startTime, input.endTime) === null ? null : Number(input.startTime!.slice(0, 2)) * 60 + Number(input.startTime!.slice(3));
   const endMinutes = minutesBetween(input.startTime, input.endTime) === null ? null : Number(input.endTime!.slice(0, 2)) * 60 + Number(input.endTime!.slice(3));
@@ -143,6 +144,7 @@ export async function POST(request: Request) {
   });
   for (const item of toReplace) {
     await appendAuditEvent({ action: 'ATESTADO_CANCELADO', actorId: session.user.id, resource: 'MedicalCertificate', resourceId: item.id, metadata: { userId: input.userId, reason: replaceReason, replacedBy: created.id } });
+    if (item.origin === 'TELA_RAPIDA') await undoQuickLaunch(item.id, session.user.id, replaceReason);
   }
   await appendAuditEvent({
     action: 'ATESTADO_CRIADO', actorId: session.user.id, resource: 'MedicalCertificate', resourceId: created.id,
@@ -213,7 +215,9 @@ export async function PATCH(request: Request) {
       select: { id: true, status: true, canceledAt: true, cancelReason: true },
     });
     await appendAuditEvent({ action: 'ATESTADO_CANCELADO', actorId: session.user.id, resource: 'MedicalCertificate', resourceId: existing.id, metadata: { userId: existing.userId, reason: updated.cancelReason } });
-    return NextResponse.json({ certificate: updated });
+    // Tela rápida: cancelar desfaz as reinterpretações e as marcações (*) criadas pelo lançamento.
+    const undone = existing.origin === 'TELA_RAPIDA' ? await undoQuickLaunch(existing.id, session.user.id, updated.cancelReason || 'Cancelamento administrativo') : null;
+    return NextResponse.json({ certificate: updated, undone });
   }
   const updated = await prisma.medicalCertificate.update({
     where: { id: body.id }, data: { observation: body.observation?.trim() || null },
