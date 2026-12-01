@@ -7,7 +7,7 @@
  *  - Dias FUTUROS (depois de hoje, fuso SP) não entram em nenhum total.
  *  - Atestado por horas: lib/certificate-calculation (recorta pela escala e desconta o almoço 12–13h em jornada integral).
  */
-import { isFlexibleEmployee, monthSwapMarks, type SwapMark } from './day-swap';
+import { dayLabel, isFlexibleEmployee, monthSwapMarks, type SwapMark } from './day-swap';
 import { isPartialRequest, requestCreditMinutes } from './request-credit';
 import { isScheduledDay, parseWorkDays } from './timesheet-schedule';
 import { resolveDaySchedule } from './day-schedule';
@@ -271,12 +271,26 @@ export function buildTimesheetRows({
   // Jornada flexível: troca de dia na semana (seg–dom), inclusive dia lançado como "Dia extra".
   // O previsto do dia trocado passa para o dia em que veio: dia faltado fica previsto 0 (sem saldo negativo),
   // dia trabalhado fica com o previsto do dia da grade. Trabalhado, previsto total e saldo do mês não mudam.
-  if (isFlexibleEmployee(employee)) {
-    const marks = monthSwapMarks(rows.filter((r) => !r.future).map((r) => ({
+  const rowWorked = (r: TimesheetRow) => Boolean(r.entrada || r.intervalo || r.retorno || r.saida || r.extraPunches);
+  const marks: Map<string, SwapMark> = isFlexibleEmployee(employee)
+    ? monthSwapMarks(rows.filter((r) => !r.future).map((r) => ({
       date: r.date, scheduled: r.scheduled,
-      worked: Boolean(r.entrada || r.intervalo || r.retorno || r.saida || r.extraPunches),
+      worked: rowWorked(r),
       covered: r.tone === 'abono' || r.tone === 'feriado',
-    })), today);
+    })), today)
+    : new Map();
+  // Troca de dia lançada pelo gestor (pedido TROCA_DIA aprovado e lançado; vale para qualquer jornada e entre semanas):
+  // início = dia da grade que faltou; fim = dia fora da grade em que veio. Mesmo mecanismo da jornada flexível
+  // (selo "Troca de dia" e previsto movido), só quando o par é coerente: faltou mesmo (sem batida/abono) e veio mesmo.
+  for (const q of requests) {
+    if (q.type !== 'TROCA_DIA' || q.status !== 'APROVADO' || !q.launchedAt) continue;
+    const missed = rows.find((r) => r.date === keyOf(q.startDate)); const extra = rows.find((r) => r.date === keyOf(q.endDate));
+    if (!missed || !extra || missed === extra || missed.future || extra.future || marks.has(missed.date) || marks.has(extra.date)) continue;
+    if (!missed.scheduled || missed.tone !== 'falta' || extra.scheduled || !rowWorked(extra)) continue;
+    marks.set(extra.date, { role: 'EXTRA', other: missed.date, text: `veio no lugar de ${dayLabel(missed.date)}` });
+    marks.set(missed.date, { role: 'MISSED', other: extra.date, text: `trocado por ${dayLabel(extra.date)}` });
+  }
+  if (marks.size) {
     for (const r of rows) {
       const m = marks.get(r.date);
       if (!m) continue;

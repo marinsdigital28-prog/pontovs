@@ -8,7 +8,7 @@ import { getOperationalAbono, operationalJustifiedMinutes, shouldHidePunchesForD
 import { filterPunchesOutsideCertificates } from '@/lib/certificate-conflicts';
 import { certificateMinutesForDay as libCertificateMinutesForDay, dayMinuteOf } from '@/lib/certificate-calculation';
 import { brazilDateKey } from '@/lib/brazil-time';
-import { isFlexibleEmployee, monthSwapMarks, type SwapMark } from '@/lib/day-swap';
+import { dayLabel, isFlexibleEmployee, monthSwapMarks, type SwapMark } from '@/lib/day-swap';
 import './folha-ponto.css';
 import './folha-preclose.css';
 
@@ -136,13 +136,24 @@ function certificateMinutesForDay(item: CertificateItem, date: string, scheduleS
 
 function buildDayRows(employee: Employee, records: RecordItem[], month: string, certificates: CertificateItem[], requests: ApprovedRequest[]): DayRow[] {
   const rows = buildDayRowsBase(employee, records, month, certificates, requests);
-  if (!isFlexibleEmployee(employee)) return rows;
   // Jornada flexível: troca de dia na semana (seg–dom), inclusive "Dia extra" lançado pelo gestor.
   // O previsto do dia trocado vai para o dia em que veio (faltado: previsto 0, sem saldo negativo). Saldo do mês igual.
   const today = brazilDateKey(new Date());
-  const marks = monthSwapMarks(rows.filter((r) => r.date <= today).map((r) => ({
-    date: r.date, scheduled: Boolean(r.scheduled), worked: r.punches.length > 0, covered: r.certificate,
-  })), today);
+  const marks: Map<string, SwapMark> = isFlexibleEmployee(employee)
+    ? monthSwapMarks(rows.filter((r) => r.date <= today).map((r) => ({
+      date: r.date, scheduled: Boolean(r.scheduled), worked: r.punches.length > 0, covered: r.certificate,
+    })), today)
+    : new Map();
+  // Troca de dia lançada pelo gestor (pedido TROCA_DIA aprovado e lançado): mesma regra do PDF (lib/timesheet-rows).
+  for (const q of requests) {
+    if (q.employeeId !== employee.id || q.type !== 'TROCA_DIA' || q.status !== 'APROVADO' || !(q as any).launchedAt) continue;
+    const missed = rows.find((r) => r.date === q.startDate.slice(0, 10)); const extra = rows.find((r) => r.date === q.endDate.slice(0, 10));
+    if (!missed || !extra || missed === extra || missed.date >= today || extra.date >= today || marks.has(missed.date) || marks.has(extra.date)) continue;
+    if (!missed.scheduled || !missed.absent || extra.scheduled || !extra.punches.length) continue;
+    marks.set(extra.date, { role: 'EXTRA', other: missed.date, text: `veio no lugar de ${dayLabel(missed.date)}` });
+    marks.set(missed.date, { role: 'MISSED', other: extra.date, text: `trocado por ${dayLabel(extra.date)}` });
+  }
+  if (!marks.size) return rows;
   const out = rows.map((r) => { const m = marks.get(r.date); return m ? { ...r, swap: m, absent: false } : r; });
   for (const r of out) {
     if (r.swap?.role !== 'EXTRA') continue;

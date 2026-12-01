@@ -33,3 +33,25 @@ describe('atestado de dia inteiro em dia fora da escala', () => {
     expect(r.balance).toBe(0);
   });
 });
+
+describe('troca de dia lançada pelo gestor (pedido TROCA_DIA aprovado e lançado)', () => {
+  const tue = new Date('2026-11-03T12:00:00Z'); const thu = new Date('2026-11-26T12:00:00Z');
+  const troca = { type: 'TROCA_DIA', status: 'APROVADO', startDate: tue, endDate: thu, reason: 'Troca de dia', launchedAt: new Date('2026-12-01T15:00:00Z') } as any;
+  it('tira a falta do dia da grade e leva o previsto para o dia em que veio; saldo do mês igual', () => {
+    const before = buildTimesheetRows({ employee, punches, certificates: [], requests: [], month: '2026-11', today: '2026-12-01' });
+    const after = buildTimesheetRows({ employee, punches, certificates: [], requests: [troca], month: '2026-11', today: '2026-12-01' });
+    const m = after.rows.find((x) => x.date === '2026-11-03')!; const e = after.rows.find((x) => x.date === '2026-11-26')!;
+    expect(m.situation).toBe('Troca de dia'); expect(m.expected).toBe(0); expect(m.missing).toBe(0); expect(m.balance).toBe(0);
+    expect(m.swap?.role).toBe('MISSED');
+    expect(e.swap?.role).toBe('EXTRA'); expect(e.expected).toBe(480); expect(e.worked).toBe(435); expect(e.balance).toBe(435 - 480);
+    expect(after.totals.balance).toBe(before.totals.balance);
+    expect(after.totals.expected).toBe(before.totals.expected);
+    expect(after.totals.missing).toBe(before.totals.missing - 480 + 45);
+    expect(after.totals.absences).toBe(before.totals.absences - 1);
+  });
+  it('pedido não lançado na folha não muda nada', () => {
+    const a = buildTimesheetRows({ employee, punches, certificates: [], requests: [], month: '2026-11', today: '2026-12-01' });
+    const b = buildTimesheetRows({ employee, punches, certificates: [], requests: [{ ...troca, launchedAt: null }], month: '2026-11', today: '2026-12-01' });
+    expect(b).toEqual(a);
+  });
+});
